@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Spike Rush</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #333333;
+            font-family: Arial, sans-serif;
+            touch-action: none;
+        }
+        #game-container {
+            width: 100%;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        #start-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: #FFFFFF;
+        }
+        #start-screen #game-title {
+            font-size: 48px;
+            margin-bottom: 20px;
+        }
+        #start-screen #tap-to-start {
+            font-size: 24px;
+            color: #CCCCCC;
+        }
+        #pause-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: #FFFFFF;
+            display: none;
+        }
+        #pause-screen #paused {
+            font-size: 48px;
+            margin-bottom: 20px;
+        }
+        #pause-screen #tap-to-resume {
+            font-size: 24px;
+            color: #CCCCCC;
+        }
+        #game-over-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: #FFFFFF;
+            display: none;
+        }
+        #game-over-screen #game-over {
+            font-size: 48px;
+            margin-bottom: 20px;
+        }
+        #game-over-screen #final-score {
+            font-size: 24px;
+            margin-bottom: 20px;
+        }
+        #game-over-screen #tap-to-restart {
+            font-size: 24px;
+            color: #CCCCCC;
+        }
+        #hud {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            font-size: 24px;
+            color: #FFFFFF;
+        }
+    </style>
+
+<style id="cfs-reset">
+  html, body { margin:0; padding:0; width:100%; height:100%;
+               overflow:hidden; background:#000;
+               -webkit-user-select:none; user-select:none;
+               touch-action:none; overscroll-behavior:none; }
+  #cfs-stage { position:fixed; inset:0; width:100vw; height:100dvh;
+               display:flex; align-items:center; justify-content:center; }
+  canvas { display:block; max-width:100%; max-height:100%; }
+</style>
+</head>
+<body>
+    <div id="game-container">
+        <canvas id="game-canvas"></canvas>
+        <div id="start-screen">
+            <div id="game-title">Spike Rush</div>
+            <div id="tap-to-start">Tap to Start</div>
+        </div>
+        <div id="pause-screen">
+            <div id="paused">Paused</div>
+            <div id="tap-to-resume">Tap to Resume</div>
+        </div>
+        <div id="game-over-screen">
+            <div id="game-over">Game Over</div>
+            <div id="final-score"></div>
+            <div id="tap-to-restart">Tap to Restart</div>
+        </div>
+        <div id="hud"></div>
+    </div>
+    <script>
+        let canvas = document.getElementById('game-canvas');
+        let ctx = canvas.getContext('2d');
+        let startScreen = document.getElementById('start-screen');
+        let pauseScreen = document.getElementById('pause-screen');
+        let gameOverScreen = document.getElementById('game-over-screen');
+        let hud = document.getElementById('hud');
+        let gameStarted = false;
+        let paused = false;
+        let gameOver = false;
+        let score = 0;
+        let bestScore = 0;
+        let characterX = 0;
+        let characterY = 0;
+        let characterVelX = 0;
+        let characterVelY = 0;
+        let jumpVel = 10;
+        let doubleJumpVel = 15;
+        let gravity = 0.5;
+        let spikeTraps = [];
+        let pits = [];
+        let lastTime = 0;
+        let deltaTime = 0;
+        let gameSpeed = 1;
+        let lastGameSpeedUpdate = 0;
+        let audioContext = new AudioContext();
+        let jumpSound = null;
+        let doubleJumpSound = null;
+        let collisionSound = null;
+
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+        }
+
+        function startGame() {
+            gameStarted = true;
+            startScreen.style.display = 'none';
+            characterX = 100;
+            characterY = canvas.height / 2;
+            characterVelX = 0;
+            characterVelY = 0;
+            score = 0;
+            spikeTraps = [];
+            pits = [];
+            lastTime = performance.now();
+            lastGameSpeedUpdate = lastTime;
+            gameSpeed = 1;
+            jumpSound = generateSound(100, 0.1);
+            doubleJumpSound = generateSound(200, 0.1);
+            collisionSound = generateSound(50, 0.2);
+            resizeCanvas();
+            requestAnimationFrame(update);
+        }
+
+        function pauseGame() {
+            paused = true;
+            pauseScreen.style.display = 'flex';
+        }
+
+        function resumeGame() {
+            paused = false;
+            pauseScreen.style.display = 'none';
+        }
+
+        function gameOverScreenShow() {
+            gameOver = true;
+            gameOverScreen.style.display = 'flex';
+            document.getElementById('final-score').innerText = 'Final Score: ' + score.toFixed(2);
+        }
+
+        function restartGame() {
+            gameOver = false;
+            gameOverScreen.style.display = 'none';
+            startGame();
+        }
+
+        function generateSound(frequency, duration) {
+            let oscillator = audioContext.createOscillator();
+            let gain = audioContext.createGain();
+            oscillator.type = 'sine';
+            oscillator.frequency.value = frequency;
+            gain.gain.value = 0.5;
+            oscillator.connect(gain);
+            gain.connect(audioContext.destination);
+            oscillator.start();
+            setTimeout(() => {
+                oscillator.stop();
+            }, duration * 1000);
+            return oscillator;
+        }
+
+        function update(time) {
+            if (paused || gameOver) {
+                return;
+            }
+            deltaTime = (time - lastTime) / 1000;
+            lastTime = time;
+            if (time - lastGameSpeedUpdate >= 10000) {
+                gameSpeed *= 1.1;
+                lastGameSpeedUpdate = time;
+            }
+            characterVelY += gravity * deltaTime;
+            characterY += characterVelY * deltaTime;
+            characterX += gameSpeed * deltaTime;
+            if (characterY + 20 > canvas.height) {
+                characterY = canvas.height - 20;
+                characterVelY = 0;
+            }
+            if (characterX > canvas.width) {
+                characterX = 0;
+            }
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = '#0000FF';
+            ctx.fillRect(characterX, characterY, 20, 20);
+            for (let i = 0; i < spikeTraps.length; i++) {
+                let spikeTrap = spikeTraps[i];
+                ctx.fillStyle = '#FF0000';
+                ctx.beginPath();
+                ctx.moveTo(spikeTrap.x, spikeTrap.y);
+                ctx.lineTo(spikeTrap.x + 30, spikeTrap.y);
+                ctx.lineTo(spikeTrap.x + 15, spikeTrap.y + 30);
+                ctx.fill();
+                if (characterX + 20 > spikeTrap.x && characterX < spikeTrap.x + 30 && characterY + 20 > spikeTrap.y && characterY < spikeTrap.y + 30) {
+                    gameOverScreenShow();
+                }
+            }
+            for (let i = 0; i < pits.length; i++) {
+                let pit = pits[i];
+                ctx.fillStyle = '#000000';
+                ctx.fillRect(pit.x, pit.y, 40, 20);
+                ctx.strokeStyle = '#666666';
+                ctx.strokeRect(pit.x, pit.y, 40, 20);
+                if (characterX + 20 > pit.x && characterX < pit.x + 40 && characterY + 20 > pit.y && characterY < pit.y + 20) {
+                    gameOverScreenShow();
+                }
+            }
+            spikeTraps.push({ x: canvas.width, y: canvas.height - 50 });
+            pits.push({ x: canvas.width, y: canvas.height - 70 });
+            if (spikeTraps[0].x < -30) {
+                spikeTraps.shift();
+            }
+            if (pits[0].x < -40) {
+                pits.shift();
+            }
+            hud.innerText = 'Score: ' + score.toFixed(2);
+            score += gameSpeed * deltaTime;
+            requestAnimationFrame(update);
+        }
+
+        function handleTouch(event) {
+            if (event.type === 'touchstart') {
+                if (!gameStarted) {
+                    startGame();
+                } else if (paused) {
+                    resumeGame();
+                } else if (gameOver) {
+                    restartGame();
+                } else {
+                    characterVelY = -jumpVel;
+                    jumpSound.start();
+                }
+            } else if (event.type === 'touchend') {
+                if (characterVelY < 0) {
+                    characterVelY = -doubleJumpVel;
+                    doubleJumpSound.start();
+                }
+            }
+        }
+
+        function handleKeyboard(event) {
+            if (event.key === ' ') {
+                if (!gameStarted) {
+                    startGame();
+                } else if (paused) {
+                    resumeGame();
+                } else if (gameOver) {
+                    restartGame();
+                } else {
+                    characterVelY = -jumpVel;
+                    jumpSound.start();
+                }
+            }
+        }
+
+        window.addEventListener('resize', resizeCanvas);
+        window.addEventListener('touchstart', handleTouch);
+        window.addEventListener('touchend', handleTouch);
+        window.addEventListener('keydown', handleKeyboard);
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) {
+                pauseGame();
+            } else {
+                resumeGame();
+            }
+        });
+    </script>
+
+<script id="cfs-responsive">
+(function() {
+  function fitCanvas() {
+    var canvases = document.getElementsByTagName('canvas');
+    if (!canvases.length) return;
+    var canvas = canvases[0];
+    var dpr = window.devicePixelRatio || 1;
+    var vw = window.innerWidth;
+    var vh = window.innerHeight;
+    // Preserve the game's own aspect ratio if it set one via data attributes,
+    // otherwise just fill the viewport - both cases stay crisp via DPR scaling.
+    var targetW = vw;
+    var targetH = vh;
+    canvas.style.width = targetW + "px";
+    canvas.style.height = targetH + "px";
+    canvas.width = Math.round(targetW * dpr);
+    canvas.height = Math.round(targetH * dpr);
+    var evt = new Event('cfs-resize');
+    window.dispatchEvent(evt);
+  }
+  window.addEventListener('resize', fitCanvas);
+  window.addEventListener('orientationchange', function(){ setTimeout(fitCanvas, 100); });
+  document.addEventListener('DOMContentLoaded', fitCanvas);
+  window.addEventListener('load', fitCanvas);
+  fitCanvas();
+  setTimeout(fitCanvas, 50);
+  setTimeout(fitCanvas, 300);
+})();
+</script>
+</body>
+</html>
